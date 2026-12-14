@@ -4,8 +4,8 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "kicad-ci-mcp"
-version = "0.1.0"
-description = "Zero-dependency Python CLI and MCP (stdio JSON-RPC 2.0) server for KiCad 10 S-expression inspection, ERC/DRC checks, JLCPCB/PCBWay fab-pack export, and SVG/PNG rendering."
+version = "0.2.0"
+description = "Zero-dependency Python CLI and MCP (stdio JSON-RPC 2.0) server for KiCad 8/9/10 S-expression inspection, ERC/DRC/DFM audits, netlists, surgical property patching, JLCPCB/PCBWay fab-packs + interactive HTML BOM, and SVG/3D rendering."
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.10"

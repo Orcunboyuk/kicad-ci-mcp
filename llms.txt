@@ -9,7 +9,10 @@
 
 ## MCP Tools (`kicad-ci-mcp mcp`)
 - `inspect_board`: Pure-Python iterative S-expression parser for `.kicad_pcb` and `.kicad_sch` (no `kicad-cli` needed). Supports both KiCad 10 inline `(net "GND")` and legacy KiCad 6-9 `(net 1 "GND")` syntax.
+- `audit_dfm`: Pure-Python physical, mechanical, and fab-capability DFM audit (JLCPCB/PCBWay min track/via/annular-ring limits, cross-layer THT vs opposite-layer SMT pad collisions, mounting hole keepout intrusions, off-board footprints, silkscreen readability, duplicate refs, BOM/LCSC/DNP readiness).
+- `patch_properties`: Surgical, format-preserving `.kicad_sch` property updater/adder (`Value`, `Footprint`, `LCSC`, `MPN`, `DNP`, etc.) with `dry_run`, `.bak` backup, and S-expression validation.
 - `run_erc`: Runs `kicad-cli sch erc --format json` and returns compact violation counts and truncated items.
 - `run_drc`: Runs `kicad-cli pcb drc --format json --schematic-parity --refill-zones` and returns compact error, warning, unconnected, and parity counts.
-- `export_fab_pack`: Exports filtered Gerbers + Excellon drill + normalized BOM & CPL CSVs + ZIP bundles for `jlcpcb`, `pcbway`, or `generic`.
+- `get_netlist`: Runs `kicad-cli sch export netlist --format kicadxml` and returns compact JSON of components, hierarchical nets, and unconnected nets.
+- `export_fab_pack`: Exports filtered Gerbers + Excellon drill + normalized BOM (`LCSC Part #`) & CPL CSVs + offline interactive HTML BOM + optional schematic PDF + ZIP bundles for `jlcpcb`, `pcbway`, or `generic`.
 - `render_preview`: Exports 2D vector SVG (`pcb_svg`, `sch_svg`) or 3D board PNG/JPEG (`pcb_3d`).

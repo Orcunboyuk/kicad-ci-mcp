@@ -43,7 +43,16 @@ class TestMCPProtocol(unittest.TestCase):
         names = [t["name"] for t in tools_resp["result"]["tools"]]
         self.assertEqual(
             names,
-            ["inspect_board", "run_erc", "run_drc", "export_fab_pack", "render_preview"],
+            [
+                "inspect_board",
+                "run_erc",
+                "run_drc",
+                "export_fab_pack",
+                "render_preview",
+                "audit_dfm",
+                "get_netlist",
+                "patch_properties",
+            ],
         )
 
     def test_mcp_inspect_board_tool_call(self) -> None:
@@ -164,9 +173,9 @@ class TestCLIAndNormalization(unittest.TestCase):
 
             raw_bom = tmp_dir / "bom.csv"
             raw_bom.write_text(
-                '"Refs","Value","Footprint","Qty","DNP"\n'
-                '"R1","1k","Resistor_SMD:R_0805","1",""\n'
-                '"R2","10k","Resistor_SMD:R_0805","1","DNP"\n',
+                '"Refs","Value","Footprint","LCSC","Qty","DNP"\n'
+                '"R1","1k","Resistor_SMD:R_0805","C17513","1",""\n'
+                '"R2","10k","Resistor_SMD:R_0805","C17414","1","DNP"\n',
                 encoding="utf-8",
             )
             fab_bom = tmp_dir / "bom_jlc.csv"
@@ -174,8 +183,8 @@ class TestCLIAndNormalization(unittest.TestCase):
             self.assertEqual(bn, 1)
             with fab_bom.open("r", encoding="utf-8") as f:
                 brows = list(csv.reader(f))
-            self.assertEqual(brows[0], ["Comment", "Designator", "Footprint", "Quantity"])
-            self.assertEqual(brows[1], ["1k", "R1", "Resistor_SMD:R_0805", "1"])
+            self.assertEqual(brows[0], ["Comment", "Designator", "Footprint", "LCSC Part #", "Quantity"])
+            self.assertEqual(brows[1], ["1k", "R1", "Resistor_SMD:R_0805", "C17513", "1"])
 
 
 if __name__ == "__main__":

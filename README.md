@@ -18,9 +18,12 @@ Raw `.kicad_pcb` and `.kicad_sch` files are massive S-expression trees that easi
 `kicad-ci-mcp` solves both problems with **zero Python dependencies**:
 
 1. **Pure-Python S-Expression Inspector (`inspect_board`)** — Extracts board dimensions, copper stackup, SMD/THT/DNP footprints, nets, tracks/vias, and hierarchical schematic sheets into compact JSON *without* requiring `kicad-cli`. Supports **KiCad 10 inline `(net "GND")` syntax** as well as KiCad 6–9 numeric net declarations.
-2. **Deterministic ERC & DRC Gates (`run_erc`, `run_drc`)** — Runs `kicad-cli` in headless JSON mode with `--schematic-parity` and `--refill-zones`, returning crisp violation counts and truncated, context-safe violation summaries.
-3. **One-Command Manufacturing Fab Packs (`export_fab_pack`)** — Exports only the required copper + fab layers (no Courtyard/Margin noise), generates Excellon drill files, normalizes KiCad POS/BOM into **JLCPCB** (`Designator,Mid X,Mid Y,Layer,Rotation` & `Comment,Designator,Footprint,Quantity`, DNP filtered) or **PCBWay** formats, and bundles clean ZIP archives.
-4. **Visual Verification Renders (`render_preview`)** — Exports 2D vector SVGs (`pcb_svg`, `sch_svg`) or 3D raytraced board PNG/JPEG renders (`pcb_3d`, orthographic or isometric perspective).
+2. **Physical & Manufacturing DFM Audit (`audit_dfm`)** — Pure-Python engine that catches blind spots missed by 2D DRC: **JLCPCB / PCBWay** min track width, via drill/diameter/annular ring limits, **cross-layer THT vs opposite-side SMT collisions**, **mounting hole hardware keepout intrusions**, off-board footprints, silkscreen readability, duplicate references, and BOM/LCSC/DNP readiness.
+3. **Deterministic ERC & DRC Gates (`run_erc`, `run_drc`)** — Runs `kicad-cli` in headless JSON mode with `--schematic-parity` and `--refill-zones`, returning crisp violation counts and truncated, context-safe violation summaries.
+4. **Authoritative Netlist Extraction (`get_netlist`)** — Exports and parses KiCad's XML netlist (resolving hierarchical sheets, multi-unit ICs, and power rails) into compact JSON.
+5. **Surgical S-Expression Property Patcher (`patch_properties`)** — Safely updates or adds `Value`, `Footprint`, `LCSC`, `MPN`, `Manufacturer`, `Datasheet`, `Description`, or `DNP` fields in `.kicad_sch` while preserving formatting, UUIDs, dry-run diff previews, automatic `.bak` backups, and strict S-expression validation.
+6. **One-Command Manufacturing Fab Packs (`export_fab_pack`)** — Exports filtered copper + fab Gerbers, Excellon drill files, **JLCPCB/PCBWay** normalized CPL & BOM (including `LCSC Part #`), an offline **Interactive HTML BOM** (`*_bom.html`), optional **Schematic PDF** (`--include-docs`), and ready-to-upload ZIP bundles.
+7. **Visual Verification Renders (`render_preview`)** — Exports 2D vector SVGs (`pcb_svg`, `sch_svg`) or 3D raytraced board PNG/JPEG renders (`pcb_3d`, orthographic or isometric perspective).
 
 ---
 
@@ -48,14 +51,19 @@ kicad-ci-mcp doctor
 kicad-ci-mcp inspect tests/fixtures/rc_filter
 kicad-ci-mcp inspect tests/fixtures/rc_filter --json
 
-# 3. Run ERC / DRC gates (exit code 2 on errors for CI)
+# 3. Run ERC / DRC / physical DFM gates (exit code 2 on errors for CI)
 kicad-ci-mcp erc path/to/project --fail-on-errors --json
 kicad-ci-mcp drc path/to/project --fail-on-errors --json
+kicad-ci-mcp dfm path/to/project --fab jlcpcb --fail-on-errors --json
 
-# 4. Export JLCPCB or PCBWay fabrication bundle
-kicad-ci-mcp fab-pack path/to/project --fab jlcpcb --out ./fab_out
+# 4. Extract authoritative hierarchical netlist or surgically patch LCSC/MPN properties
+kicad-ci-mcp netlist path/to/project --json
+kicad-ci-mcp patch path/to/project --set R1:LCSC=C17673 --dry-run --json
 
-# 5. Render 2D SVG or 3D PNG preview
+# 5. Export JLCPCB or PCBWay fabrication bundle (+ offline interactive HTML BOM & optional PDF)
+kicad-ci-mcp fab-pack path/to/project --fab jlcpcb --include-docs --out ./fab_out
+
+# 6. Render 2D SVG or 3D PNG preview
 kicad-ci-mcp render path/to/project --out ./preview.svg
 kicad-ci-mcp render path/to/project --out ./iso.png --perspective --quality high
 ```
@@ -92,9 +100,12 @@ kicad-ci-mcp mcp
 | Tool | Description | Requires `kicad-cli` |
 | :--- | :--- | :--- |
 | `inspect_board` | Parse `.kicad_pcb`, `.kicad_sch`, `.kicad_pro`, or folder into compact JSON | No |
+| `audit_dfm` | Pure-Python physical & fab DFM audit (track/via limits, THT-SMT opposite-layer clashes, mounting hole keepouts, silkscreen, BOM/LCSC readiness) | No |
+| `patch_properties` | Surgically update/add schematic component properties (`Value`, `LCSC`, `MPN`, `DNP`, etc.) with dry-run and `.bak` backup | No |
 | `run_erc` | Run schematic ERC and return counts + truncated violations | Yes |
 | `run_drc` | Run PCB DRC (`--schematic-parity`, `--refill-zones`) and return summary | Yes |
-| `export_fab_pack` | Generate Gerber + Drill + normalized JLCPCB/PCBWay BOM & CPL + ZIPs | Yes |
+| `get_netlist` | Export & parse authoritative KiCad XML netlist (hierarchical sheets & multi-unit ICs) | Yes |
+| `export_fab_pack` | Generate Gerber + Drill + normalized JLCPCB/PCBWay BOM & CPL + offline Interactive HTML BOM + optional schematic PDF + ZIPs | Yes |
 | `render_preview` | Render PCB 2D SVG, PCB 3D PNG/JPEG, or schematic SVG | Yes |
 
 ---

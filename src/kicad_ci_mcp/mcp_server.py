@@ -8,10 +8,13 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Union
 
 from . import __version__
+from .dfm import audit_dfm
+from .patch import patch_schematic_properties
 from .runner import (
     KiCadCLINotFoundError,
     KiCadCommandError,
     export_fab_pack,
+    get_netlist,
     render_preview,
     run_drc,
     run_erc,
@@ -158,6 +161,16 @@ def _tool_schemas() -> List[Dict[str, Any]]:
                         "description": "Export pick-and-place CPL CSV (default true).",
                         "default": True,
                     },
+                    "include_ibom": {
+                        "type": "boolean",
+                        "description": "Generate pure-Python offline interactive HTML BOM checklist (default true).",
+                        "default": True,
+                    },
+                    "include_docs": {
+                        "type": "boolean",
+                        "description": "Export schematic PDF via kicad-cli and include in bundle ZIP (default false).",
+                        "default": False,
+                    },
                     "layers": {
                         "type": "string",
                         "description": "Optional comma-separated Gerber layer list override.",
@@ -222,6 +235,100 @@ def _tool_schemas() -> List[Dict[str, Any]]:
                     },
                 },
                 "required": ["path", "output_path"],
+            },
+        },
+        {
+            "name": "audit_dfm",
+            "description": (
+                "Run pure-Python physical, mechanical, and manufacturing DFM checks (no kicad-cli needed): "
+                "fab min track/via/annular-ring limits (JLCPCB/PCBWay/generic), cross-layer THT vs opposite-layer "
+                "SMT pad collisions, mounting hole hardware keepout intrusions, off-board footprints, "
+                "silkscreen readability, duplicate references, and BOM/LCSC/DNP readiness."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "Path to .kicad_pcb, .kicad_pro, or KiCad project directory.",
+                    },
+                    "fab": {
+                        "type": "string",
+                        "enum": ["jlcpcb", "pcbway", "generic"],
+                        "description": "Target fab capability baseline (default 'jlcpcb').",
+                        "default": "jlcpcb",
+                    },
+                    "tht_smt_clearance_mm": {
+                        "type": "number",
+                        "description": "Min clearance in mm between THT pads and opposite-side SMD pads (default 1.5).",
+                        "default": 1.5,
+                    },
+                    "max_findings": {
+                        "type": "integer",
+                        "description": "Max DFM findings to return (default 100).",
+                        "default": 100,
+                    },
+                },
+                "required": ["path"],
+            },
+        },
+        {
+            "name": "get_netlist",
+            "description": (
+                "Export and parse the authoritative KiCad schematic netlist (resolving hierarchical sheets, "
+                "multi-unit symbols, and power nets) into compact JSON via kicad-cli."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "Path to .kicad_sch, .kicad_pro, or KiCad project directory.",
+                    },
+                    "max_components": {
+                        "type": "integer",
+                        "description": "Max components to return (default 200).",
+                        "default": 200,
+                    },
+                    "max_nets": {
+                        "type": "integer",
+                        "description": "Max nets to return (default 200).",
+                        "default": 200,
+                    },
+                },
+                "required": ["path"],
+            },
+        },
+        {
+            "name": "patch_properties",
+            "description": (
+                "Surgically update or add component properties (Value, Footprint, LCSC, MPN, Manufacturer, "
+                "Datasheet, Description, DNP) in a .kicad_sch file while preserving formatting, UUIDs, and "
+                "S-expression validity (with optional dry_run and automatic .bak backup)."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": {
+                        "type": "string",
+                        "description": "Path to .kicad_sch, .kicad_pro, or KiCad project directory.",
+                    },
+                    "updates": {
+                        "type": "object",
+                        "description": "Mapping of {reference: {property_name: new_value}}, e.g. {\"R1\": {\"LCSC\": \"C17673\"}}.",
+                    },
+                    "dry_run": {
+                        "type": "boolean",
+                        "description": "If true, preview changes without modifying disk (default false).",
+                        "default": False,
+                    },
+                    "backup": {
+                        "type": "boolean",
+                        "description": "Create a .bak backup file before writing (default true).",
+                        "default": True,
+                    },
+                },
+                "required": ["path", "updates"],
             },
         },
     ]
@@ -308,6 +415,8 @@ def handle_mcp_request(
                     fab=str(args.get("fab", "jlcpcb")),
                     include_bom=bool(args.get("include_bom", True)),
                     include_cpl=bool(args.get("include_cpl", True)),
+                    include_ibom=bool(args.get("include_ibom", True)),
+                    include_docs=bool(args.get("include_docs", False)),
                     layers=args.get("layers"),
                     kicad_cli=kicad_cli,
                 )
@@ -325,6 +434,36 @@ def handle_mcp_request(
                     layers=args.get("layers"),
                     perspective=bool(args.get("perspective", False)),
                     kicad_cli=kicad_cli,
+                )
+                return {"jsonrpc": "2.0", "id": req_id, "result": _text_result(res)}
+
+            if tool_name == "audit_dfm":
+                res = audit_dfm(
+                    args["path"],
+                    fab=str(args.get("fab", "jlcpcb")),
+                    tht_smt_clearance_mm=float(args.get("tht_smt_clearance_mm", 1.5)),
+                    max_findings=int(args.get("max_findings", 100)),
+                )
+                return {"jsonrpc": "2.0", "id": req_id, "result": _text_result(res)}
+
+            if tool_name == "get_netlist":
+                res = get_netlist(
+                    args["path"],
+                    max_components=int(args.get("max_components", 200)),
+                    max_nets=int(args.get("max_nets", 200)),
+                    kicad_cli=kicad_cli,
+                )
+                return {"jsonrpc": "2.0", "id": req_id, "result": _text_result(res)}
+
+            if tool_name == "patch_properties":
+                updates = args["updates"]
+                if not isinstance(updates, dict):
+                    raise ValueError("`updates` must be an object mapping references to property dicts.")
+                res = patch_schematic_properties(
+                    args["path"],
+                    updates,
+                    dry_run=bool(args.get("dry_run", False)),
+                    backup=bool(args.get("backup", True)),
                 )
                 return {"jsonrpc": "2.0", "id": req_id, "result": _text_result(res)}
 

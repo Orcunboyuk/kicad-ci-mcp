@@ -8,10 +8,12 @@ import os
 import shutil
 import subprocess
 import tempfile
+import xml.etree.ElementTree as ET
 import zipfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Sequence, Tuple, Union
 
+from .bom_html import generate_interactive_bom_html
 from .sexpr import _find_project_files, inspect_pcb
 
 
@@ -343,22 +345,30 @@ def _normalize_cpl_for_fab(raw_csv: Path, out_csv: Path, fab: str) -> int:
 
 
 def _normalize_bom_for_fab(raw_csv: Path, out_csv: Path) -> int:
-    """Convert KiCad BOM CSV (`Refs,Value,Footprint,Qty,DNP`) to JLCPCB/PCBWay BOM CSV."""
+    """Convert KiCad BOM CSV (`Refs,Value,Footprint,Qty,DNP,...`) to JLCPCB/PCBWay BOM CSV."""
     rows_written = 0
     with raw_csv.open("r", encoding="utf-8", errors="replace", newline="") as fin:
         reader = csv.DictReader(fin)
         with out_csv.open("w", encoding="utf-8", newline="") as fout:
             writer = csv.writer(fout)
-            writer.writerow(["Comment", "Designator", "Footprint", "Quantity"])
+            writer.writerow(["Comment", "Designator", "Footprint", "LCSC Part #", "Quantity"])
             for row in reader:
                 refs = (row.get("Refs") or row.get("Reference") or "").strip()
                 val = (row.get("Value") or "").strip()
                 fp = (row.get("Footprint") or "").strip()
                 qty = (row.get("Qty") or row.get("Quantity") or "1").strip()
+                lcsc = (
+                    row.get("LCSC")
+                    or row.get("LCSC Part #")
+                    or row.get("LCSC Part")
+                    or row.get("JLCPCB")
+                    or row.get("MPN")
+                    or ""
+                ).strip()
                 dnp = (row.get("DNP") or "").strip().lower()
                 if not refs or dnp in ("dnp", "yes", "true", "1"):
                     continue
-                writer.writerow([val, refs, fp, qty])
+                writer.writerow([val, refs, fp, lcsc, qty])
                 rows_written += 1
     return rows_written
 
@@ -370,6 +380,8 @@ def export_fab_pack(
     fab: str = "jlcpcb",
     include_bom: bool = True,
     include_cpl: bool = True,
+    include_ibom: bool = True,
+    include_docs: bool = False,
     layers: Optional[str] = None,
     kicad_cli: Optional[Union[str, Path]] = None,
     timeout: int = 120,
@@ -504,11 +516,45 @@ def export_fab_pack(
     elif include_bom:
         generated_files["bom_skipped_reason"] = "No sibling .kicad_sch file found."
 
+    # 4b. Pure-Python offline Interactive HTML BOM
+    if include_ibom:
+        try:
+            ibom_path = out_root / f"{pcb_path.stem}_bom.html"
+            ibom_meta = generate_interactive_bom_html(pcb_path, ibom_path)
+            generated_files["ibom_html"] = ibom_meta["html_path"]
+            generated_files["ibom_group_count"] = ibom_meta["group_count"]
+        except Exception as exc:
+            generated_files["ibom_skipped_reason"] = str(exc)
+
+    # 4c. Optional Schematic PDF documentation
+    if include_docs and sch_path is not None:
+        sch_pdf = out_root / f"{sch_path.stem}_schematic.pdf"
+        _run_kicad(
+            [
+                str(cli_bin),
+                "sch",
+                "export",
+                "pdf",
+                "--output",
+                str(sch_pdf),
+                str(sch_path),
+            ],
+            timeout=timeout,
+        )
+        generated_files["schematic_pdf"] = str(sch_pdf)
+
     # 5. Combined manufacturing bundle
     bundle_zip = out_root / f"{pcb_path.stem}_fab_pack_{fab_norm}.zip"
     with zipfile.ZipFile(bundle_zip, "w", compression=zipfile.ZIP_DEFLATED) as zf:
         zf.write(gerbers_zip, arcname=gerbers_zip.name)
-        for key in ("cpl_raw_csv", "cpl_fab_csv", "bom_raw_csv", "bom_fab_csv"):
+        for key in (
+            "cpl_raw_csv",
+            "cpl_fab_csv",
+            "bom_raw_csv",
+            "bom_fab_csv",
+            "ibom_html",
+            "schematic_pdf",
+        ):
             if key in generated_files:
                 fp = Path(generated_files[key])
                 zf.write(fp, arcname=fp.name)
@@ -650,3 +696,120 @@ def render_preview(
         }
 
     raise ValueError(f"Unsupported render kind '{kind}'. Expected: auto, pcb_svg, pcb_3d, sch_svg.")
+
+
+def get_netlist(
+    input_path: Union[str, Path],
+    *,
+    max_components: int = 200,
+    max_nets: int = 200,
+    kicad_cli: Optional[Union[str, Path]] = None,
+    timeout: int = 120,
+) -> Dict[str, Any]:
+    """Export and parse the authoritative KiCad schematic netlist via `kicad-cli sch export netlist`.
+
+    Resolves hierarchical sheets, multi-unit symbols, and power labels accurately into
+    context-friendly JSON.
+    """
+    _, sch_path = _resolve_target(input_path, require_sch=True)
+    assert sch_path is not None
+    cli_bin = find_kicad_cli(kicad_cli)
+
+    with tempfile.TemporaryDirectory(prefix="kicad_ci_netlist_") as tmpdir:
+        xml_path = Path(tmpdir) / f"{sch_path.stem}_netlist.xml"
+        _run_kicad(
+            [
+                str(cli_bin),
+                "sch",
+                "export",
+                "netlist",
+                "--format",
+                "kicadxml",
+                "--output",
+                str(xml_path),
+                str(sch_path),
+            ],
+            timeout=timeout,
+        )
+        if not xml_path.is_file():
+            raise KiCadCommandError(f"kicad-cli did not create netlist XML: {xml_path}")
+        xml_text = xml_path.read_text(encoding="utf-8", errors="replace")
+
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError as exc:
+        raise KiCadCommandError(f"Failed to parse KiCad netlist XML: {exc}") from exc
+
+    tool = root.findtext("./design/tool") or ""
+    components: List[Dict[str, Any]] = []
+    for comp in root.findall("./components/comp"):
+        ref = comp.attrib.get("ref", "")
+        val = (comp.findtext("value") or "").strip()
+        fp = (comp.findtext("footprint") or "").strip()
+        libsource = comp.find("libsource")
+        lib_id = ""
+        if libsource is not None:
+            lib = libsource.attrib.get("lib", "")
+            part = libsource.attrib.get("part", "")
+            lib_id = f"{lib}:{part}" if lib and part else (part or lib)
+        fields: Dict[str, str] = {}
+        for fld in comp.findall("./fields/field"):
+            fname = fld.attrib.get("name", "").strip()
+            fval = (fld.text or "").strip()
+            if fname and fval and fname not in ("Footprint",):
+                fields[fname] = fval
+        entry: Dict[str, Any] = {
+            "reference": ref,
+            "value": val,
+            "footprint": fp,
+            "lib_id": lib_id,
+        }
+        if fields:
+            entry["fields"] = fields
+        components.append(entry)
+
+    nets: List[Dict[str, Any]] = []
+    unconnected_nets: List[str] = []
+    for net in root.findall("./nets/net"):
+        code = int(net.attrib.get("code", "0") or 0)
+        name = net.attrib.get("name", "")
+        net_class = net.attrib.get("class", "Default")
+        nodes: List[Dict[str, str]] = []
+        for node in net.findall("node"):
+            nodes.append(
+                {
+                    "ref": node.attrib.get("ref", ""),
+                    "pin": node.attrib.get("pin", ""),
+                    "pintype": node.attrib.get("pintype", ""),
+                }
+            )
+        if name.startswith("unconnected-"):
+            unconnected_nets.append(name)
+        nets.append(
+            {
+                "code": code,
+                "name": name,
+                "class": net_class,
+                "node_count": len(nodes),
+                "nodes": nodes,
+            }
+        )
+
+    components.sort(key=lambda c: c["reference"])
+    nets.sort(key=lambda n: (n["code"], n["name"]))
+
+    return {
+        "kind": "netlist",
+        "schematic_file": str(sch_path),
+        "tool": tool,
+        "summary": {
+            "component_count": len(components),
+            "net_count": len(nets),
+            "unconnected_net_count": len(unconnected_nets),
+        },
+        "components": components[:max_components],
+        "components_truncated": len(components) > max_components,
+        "nets": nets[:max_nets],
+        "nets_truncated": len(nets) > max_nets,
+        "unconnected_nets": unconnected_nets[:max_nets],
+    }

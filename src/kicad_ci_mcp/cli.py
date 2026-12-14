@@ -10,13 +10,16 @@ from pathlib import Path
 from typing import Any, Dict, Optional, Sequence
 
 from . import __version__
+from .dfm import audit_dfm
 from .mcp_server import serve_stdio
+from .patch import patch_schematic_properties
 from .runner import (
     KiCadCLINotFoundError,
     KiCadCommandError,
     export_fab_pack,
     find_kicad_cli,
     get_kicad_version,
+    get_netlist,
     render_preview,
     run_drc,
     run_erc,
@@ -78,7 +81,38 @@ def _build_parser() -> argparse.ArgumentParser:
     p_fab.add_argument("--fab", choices=["jlcpcb", "pcbway", "generic"], default="jlcpcb")
     p_fab.add_argument("--no-bom", action="store_true", help="Skip BOM export")
     p_fab.add_argument("--no-cpl", action="store_true", help="Skip pick-and-place CPL export")
+    p_fab.add_argument("--no-ibom", action="store_true", help="Skip interactive HTML BOM generation")
+    p_fab.add_argument("--include-docs", action="store_true", help="Include schematic PDF in fab bundle")
     p_fab.add_argument("--layers", help="Comma-separated Gerber layers override")
+
+    # dfm
+    p_dfm = sub.add_parser("dfm", parents=[common], help="Run pure-Python physical & DFM audit")
+    p_dfm.add_argument("path", help="Path to .kicad_pcb, .kicad_pro, or project directory")
+    p_dfm.add_argument("--fab", choices=["jlcpcb", "pcbway", "generic"], default="jlcpcb")
+    p_dfm.add_argument("--tht-smt-clearance", type=float, default=1.5, help="Opposite-layer THT-SMT clearance (mm)")
+    p_dfm.add_argument("--max-findings", type=int, default=100)
+    p_dfm.add_argument("--fail-on-errors", action="store_true", help="Exit 2 if DFM errors exist")
+    p_dfm.add_argument("--fail-on-warnings", action="store_true", help="Exit 2 if DFM errors or warnings exist")
+
+    # netlist
+    p_net = sub.add_parser("netlist", parents=[common], help="Export authoritative schematic netlist JSON")
+    p_net.add_argument("path", help="Path to .kicad_sch, .kicad_pro, or project directory")
+    p_net.add_argument("--max-components", type=int, default=200)
+    p_net.add_argument("--max-nets", type=int, default=200)
+
+    # patch
+    p_pat = sub.add_parser("patch", parents=[common], help="Surgically patch .kicad_sch component properties")
+    p_pat.add_argument("path", help="Path to .kicad_sch, .kicad_pro, or project directory")
+    p_pat.add_argument(
+        "--set",
+        dest="sets",
+        action="append",
+        required=True,
+        metavar="REF:PROP=VALUE",
+        help="Property assignment (repeatable), e.g. --set R1:LCSC=C17673 --set R1:Value=4.7k",
+    )
+    p_pat.add_argument("--dry-run", action="store_true", help="Preview changes without modifying disk")
+    p_pat.add_argument("--no-backup", action="store_true", help="Do not create .bak backup before writing")
 
     # render
     p_ren = sub.add_parser("render", parents=[common], help="Render SVG or 3D PNG/JPEG preview")
@@ -234,6 +268,8 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 fab=args.fab,
                 include_bom=not args.no_bom,
                 include_cpl=not args.no_cpl,
+                include_ibom=not args.no_ibom,
+                include_docs=bool(args.include_docs),
                 layers=args.layers,
                 kicad_cli=kicad_cli,
             )
@@ -246,7 +282,70 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                     print(f"  CPL CSV: {res['cpl_fab_csv']} ({res.get('cpl_component_count')} parts)")
                 if "bom_fab_csv" in res:
                     print(f"  BOM CSV: {res['bom_fab_csv']} ({res.get('bom_line_count')} lines)")
+                if "ibom_html" in res:
+                    print(f"  Interactive BOM: {res['ibom_html']} ({res.get('ibom_group_count')} groups)")
+                if "schematic_pdf" in res:
+                    print(f"  Schematic PDF: {res['schematic_pdf']}")
             return 0
+
+        if args.command == "dfm":
+            res = audit_dfm(
+                args.path,
+                fab=args.fab,
+                tht_smt_clearance_mm=args.tht_smt_clearance,
+                max_findings=args.max_findings,
+            )
+            if as_json:
+                _print_json(res)
+            else:
+                c = res["counts"]
+                print(
+                    f"DFM ({res['fab']} {res['layer_tier']}): errors={c['error']}, "
+                    f"warnings={c['warning']}, info={c['info']}"
+                )
+            if args.fail_on_warnings and (res["counts"]["error"] > 0 or res["counts"]["warning"] > 0):
+                return 2
+            if args.fail_on_errors and not res["ok"]:
+                return 2
+            return 0
+
+        if args.command == "netlist":
+            res = get_netlist(
+                args.path,
+                max_components=args.max_components,
+                max_nets=args.max_nets,
+                kicad_cli=kicad_cli,
+            )
+            if as_json:
+                _print_json(res)
+            else:
+                s = res["summary"]
+                print(
+                    f"Netlist ({res['schematic_file']}): {s['component_count']} components, "
+                    f"{s['net_count']} nets ({s['unconnected_net_count']} unconnected)"
+                )
+            return 0
+
+        if args.command == "patch":
+            updates: Dict[str, Dict[str, str]] = {}
+            for spec in args.sets:
+                if ":" not in spec or "=" not in spec:
+                    raise ValueError(f"Invalid --set format '{spec}'. Expected REF:PROP=VALUE.")
+                ref_part, rest = spec.split(":", 1)
+                prop_name, prop_val = rest.split("=", 1)
+                updates.setdefault(ref_part.strip(), {})[prop_name.strip()] = prop_val
+            res = patch_schematic_properties(
+                args.path,
+                updates,
+                dry_run=args.dry_run,
+                backup=not args.no_backup,
+            )
+            if as_json:
+                _print_json(res)
+            else:
+                mode = "DRY-RUN" if res["dry_run"] else "PATCHED"
+                print(f"{mode} ({res['schematic_file']}): {res['change_count']} change(s)")
+            return 0 if res["ok"] else 1
 
         if args.command == "render":
             res = render_preview(
