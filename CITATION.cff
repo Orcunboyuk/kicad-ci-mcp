@@ -1,0 +1,11 @@
+cff-version: 1.2.0
+title: "kicad-ci-mcp: Zero-dependency KiCad 10 CLI & MCP Server"
+message: "If you use kicad-ci-mcp in hardware CI/CD or AI-assisted EDA workflows, please cite it."
+type: software
+authors:
+  - alias: Orcunboyuk
+repository-code: "https://github.com/Orcunboyuk/kicad-ci-mcp"
+url: "https://github.com/Orcunboyuk/kicad-ci-mcp"
+license: MIT
+version: 0.1.0
+date-released: 2026-12-14

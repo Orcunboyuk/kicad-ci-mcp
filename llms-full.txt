@@ -1,0 +1,35 @@
+# kicad-ci-mcp — Full Technical Reference for AI Agents
+
+## Overview
+`kicad-ci-mcp` bridges KiCad 8/9/10 electronic design automation (EDA) projects with CI/CD pipelines and AI coding agents. It requires Python 3.10+ with **zero third-party Python dependencies**.
+
+## Why It Exists
+Raw `.kicad_pcb` and `.kicad_sch` S-expression files often exceed 50,000–300,000 tokens and blow up LLM context windows. `kicad-ci-mcp` summarizes boards into compact JSON (`inspect_board`) and wraps `kicad-cli` deterministic checks (`run_erc`, `run_drc`), manufacturing outputs (`export_fab_pack`), and visual verification (`render_preview`) behind a clean CLI and JSON-RPC 2.0 MCP stdio server.
+
+## CLI Reference
+- `kicad-ci-mcp doctor [--json]` — Verify Python and `kicad-cli` path/version.
+- `kicad-ci-mcp inspect <path> [--max-components 200] [--max-nets 200] [--json]`
+- `kicad-ci-mcp erc <path> [--output-dir DIR] [--fail-on-errors] [--fail-on-warnings] [--json]`
+- `kicad-ci-mcp drc <path> [--output-dir DIR] [--no-schematic-parity] [--no-refill-zones] [--fail-on-errors] [--fail-on-warnings] [--json]`
+- `kicad-ci-mcp fab-pack <path> --out DIR [--fab jlcpcb|pcbway|generic] [--no-bom] [--no-cpl] [--layers ...] [--json]`
+- `kicad-ci-mcp render <path> --out PATH [--kind auto|pcb_svg|pcb_3d|sch_svg] [--side top|bottom|...] [--quality basic|high] [--perspective] [--json]`
+- `kicad-ci-mcp mcp` — Start JSON-RPC 2.0 MCP stdio server (`protocolVersion: "2024-11-05"`).
+
+## MCP Client Configuration
+```json
+{
+  "mcpServers": {
+    "kicad-ci": {
+      "command": "kicad-ci-mcp",
+      "args": ["mcp"]
+    }
+  }
+}
+```
+Set `KICAD_CLI_PATH` if `kicad-cli` is installed in a non-standard location.
+
+## KiCad 10 Compatibility Notes
+- Parses KiCad 10 inline net references `(net "+3V3")` as well as KiCad 6–9 numeric net declarations `(net 1 "+3V3")`.
+- Iterative stack-based S-expression parser avoids Python recursion limits on large boards.
+- Filters manufacturing Gerbers to detected copper layers plus standard fab layers (`F.Paste`, `B.Paste`, `F.Silkscreen`, `B.Silkscreen`, `F.Mask`, `B.Mask`, `Edge.Cuts`) instead of dumping courtyard/fab/user layers.
+- Converts KiCad `pos` CSV (`Ref,Val,Package,PosX,PosY,Rot,Side`) into JLCPCB CPL (`Designator,Mid X,Mid Y,Layer,Rotation`) and filters DNP components from JLCPCB BOM (`Comment,Designator,Footprint,Quantity`).

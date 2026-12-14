@@ -1,0 +1,22 @@
+# Byte-compiled / optimized / DLL files
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Packaging / environments
+*.egg-info/
+.eggs/
+build/
+dist/
+.venv/
+venv/
+.pytest_cache/
+.ruff_cache/
+
+# Generated KiCad/CI test outputs
+_kicad_out/
+*.kicad_prl
+*.zip
+*.log
+.DS_Store
+Thumbs.db

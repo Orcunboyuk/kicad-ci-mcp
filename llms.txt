@@ -1,0 +1,15 @@
+# kicad-ci-mcp
+
+> Zero-dependency Python CLI and Model Context Protocol (MCP) stdio server for KiCad 8/9/10 board inspection, ERC/DRC checks, JLCPCB/PCBWay manufacturing fab-pack generation, and SVG/3D rendering.
+
+## Links
+- Repository: https://github.com/Orcunboyuk/kicad-ci-mcp
+- Full Agent Reference: https://raw.githubusercontent.com/Orcunboyuk/kicad-ci-mcp/main/llms-full.txt
+- MCP Registry Metadata: https://raw.githubusercontent.com/Orcunboyuk/kicad-ci-mcp/main/server.json
+
+## MCP Tools (`kicad-ci-mcp mcp`)
+- `inspect_board`: Pure-Python iterative S-expression parser for `.kicad_pcb` and `.kicad_sch` (no `kicad-cli` needed). Supports both KiCad 10 inline `(net "GND")` and legacy KiCad 6-9 `(net 1 "GND")` syntax.
+- `run_erc`: Runs `kicad-cli sch erc --format json` and returns compact violation counts and truncated items.
+- `run_drc`: Runs `kicad-cli pcb drc --format json --schematic-parity --refill-zones` and returns compact error, warning, unconnected, and parity counts.
+- `export_fab_pack`: Exports filtered Gerbers + Excellon drill + normalized BOM & CPL CSVs + ZIP bundles for `jlcpcb`, `pcbway`, or `generic`.
+- `render_preview`: Exports 2D vector SVG (`pcb_svg`, `sch_svg`) or 3D board PNG/JPEG (`pcb_3d`).
