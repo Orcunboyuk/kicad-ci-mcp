@@ -21,10 +21,12 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - name: Compile check
         run: python -m compileall -q src tests
+      - name: Install package
+        run: python -m pip install --no-deps -e .
       - name: Run unit tests
         run: python -m unittest discover -s tests -v
-      - name: Smoke test CLI & package install
+      - name: Smoke test CLI
         run: |
-          pip install --no-deps -e .
           kicad-ci-mcp --help
           kicad-ci-mcp inspect tests/fixtures/rc_filter --json
+          kicad-ci-mcp dfm tests/fixtures/rc_filter --fab jlcpcb --fail-on-errors --json

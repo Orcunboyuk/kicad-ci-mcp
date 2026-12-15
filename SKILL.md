@@ -13,6 +13,7 @@ Use `kicad-ci-mcp` whenever inspecting, auditing, patching metadata, rendering, 
 2. **Physical & Manufacturing DFM Audit (pure Python, catches 2D DRC blind spots):**
    - MCP: `audit_dfm(path="path/to/project", fab="jlcpcb")`
    - CLI: `kicad-ci-mcp dfm path/to/project --fab jlcpcb --fail-on-errors --json`
+   - Checks fab min track/via/annular-ring limits, cross-layer THT vs opposite-layer SMT collisions, mounting hole keepout intrusions, off-board footprints, silkscreen readability, duplicate refs, and BOM/LCSC/DNP readiness.
 3. **Deterministic ERC, DRC & Netlist gates:**
    - MCP: `run_erc`, `run_drc`, `get_netlist`
    - CLI:
