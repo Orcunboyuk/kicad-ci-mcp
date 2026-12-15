@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -119,15 +120,20 @@ class TestMCPProtocol(unittest.TestCase):
             ]
         ) + "\n"
         env_path = str(Path(__file__).resolve().parents[1] / "src")
+        env = os.environ.copy()
+        env["PYTHONPATH"] = env_path
+        env["PATH"] = ""
+        env.pop("KICAD_CLI_PATH", None)
         proc = subprocess.run(
             [sys.executable, "-m", "kicad_ci_mcp", "mcp"],
             input=requests,
             text=True,
+            encoding="utf-8",
             capture_output=True,
-            env={"PYTHONPATH": env_path, "PATH": ""},
+            env=env,
             check=False,
         )
-        self.assertEqual(proc.returncode, 0)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
         lines = [json.loads(line) for line in proc.stdout.strip().splitlines()]
         self.assertEqual(len(lines), 3)
         self.assertEqual(lines[0]["id"], 1)
