@@ -349,6 +349,12 @@ def handle_mcp_request(
     kicad_cli: Optional[Union[str, Path]] = None,
 ) -> Optional[Dict[str, Any]]:
     """Handle one JSON-RPC 2.0 MCP message; return None for notifications."""
+    if not isinstance(req, dict):
+        return {
+            "jsonrpc": "2.0",
+            "id": None,
+            "error": {"code": -32600, "message": "Invalid Request: expected JSON object"},
+        }
     method = req.get("method")
     req_id = req.get("id")
     params = req.get("params") or {}
